@@ -773,6 +773,71 @@ The auto-mount options (`WithProtectedResourceMetadata` /
 CORS is enabled with `Access-Control-Allow-Origin: *` so browser-based MCP
 clients can perform discovery cross-origin.
 
+### Server Card (SEP-2127)
+
+A [Server Card](https://github.com/modelcontextprotocol/ext-server-card) is a
+small public JSON document that describes a remote MCP server before a client
+connects: its reverse-DNS name, version, description, and the endpoints and
+protocol versions it supports. It does not list tools, resources or prompts.
+MCP reserves `GET <streamable-http-url>/server-card` as the place to host it,
+so the card for `https://my-mcp-server.com/mcp` lives at
+`https://my-mcp-server.com/mcp/server-card`.
+
+```go
+card := mcp.ServerCard{
+    Name:        "com.my-mcp-server/weather",
+    Version:     "1.4.0",
+    Description: "Current weather and forecasts for any city",
+    Title:       "Weather",
+    Remotes: []mcp.ServerCardRemote{{
+        Type:                      mcp.ServerCardRemoteStreamableHTTP,
+        URL:                       "https://my-mcp-server.com/mcp",
+        SupportedProtocolVersions: []string{"2026-07-28", "2025-11-25"},
+    }},
+}
+if err := card.Validate(); err != nil {
+    log.Fatal(err)
+}
+
+httpServer := server.NewStreamableHTTPServer(mcpServer,
+    server.WithServerCard(card),
+)
+httpServer.Start(":8080")
+// GET http://localhost:8080/mcp/server-card
+//   -> 200 application/mcp-server-card+json
+```
+
+The card follows `WithEndpointPath`, and `$schema` is filled in when left
+empty. Keep the card's name, version, title, description and protocol
+versions the same as what the server reports at runtime: clients compare them
+with `server/discover`.
+
+With your own router, mount the standalone handler at the card path:
+
+```go
+mux := http.NewServeMux()
+mux.Handle("/mcp", httpServer)
+mux.Handle(server.ServerCardPath("/mcp"), server.NewServerCardHandler(card))
+```
+
+The handler answers `GET` and `HEAD` with `Cache-Control: public, max-age=3600`
+and an `ETag`, returns `304 Not Modified` for a matching `If-None-Match`,
+answers CORS preflights, and allows every origin
+(`Access-Control-Allow-Origin: *`, `Access-Control-Expose-Headers: ETag`), as
+the extension requires. These CORS headers apply to the card alone, whatever
+`WithStreamableHTTPCORS` sets for the MCP endpoint. The card is public, so put
+nothing in it that needs authorization.
+
+Clients can fetch and validate a card with `client.FetchServerCard`:
+
+```go
+cardURL, _ := mcp.ServerCardURL("https://my-mcp-server.com/mcp")
+card, err := client.FetchServerCard(ctx, nil, cardURL)
+```
+
+A card is advisory. Confirm what it says with `server/discover` after
+connecting, and don't base security decisions on it.
+
 ### DNS Rebinding Protection
 
 Local MCP servers are a prime target for [DNS rebinding attacks](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices#local-mcp-server-compromise):

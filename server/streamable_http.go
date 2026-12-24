@@ -443,6 +443,10 @@ type StreamableHTTPServer struct {
 	protectedResourceMetadataPath    string
 	protectedResourceMetadataHandler http.Handler
 
+	// serverCardHandler, when non-nil, serves the endpoint's MCP Server
+	// Card at ServerCardPath(endpointPath). Set by WithServerCard.
+	serverCardHandler http.Handler
+
 	// corsConfig, when non-nil and with at least one allowed origin, makes
 	// the server emit CORS headers and answer preflight requests. See
 	// WithStreamableHTTPCORS.
@@ -498,6 +502,10 @@ func NewStreamableHTTPServer(server *MCPServer, opts ...StreamableHTTPOption) *S
 // metadata handler so that the same StreamableHTTPServer can be mounted as a
 // single http.Handler while still exposing OAuth discovery metadata.
 //
+// When WithServerCard has been configured, requests for the Server Card path
+// (ServerCardPath of the endpoint path) are answered with the card before
+// any CORS handling, since a card is readable from any origin.
+//
 // When WithStreamableHTTPCORS has been configured, CORS preflight (OPTIONS)
 // requests are answered directly and simple cross-origin responses are
 // decorated with the configured Access-Control-* headers before dispatch.
@@ -511,6 +519,10 @@ func NewStreamableHTTPServer(server *MCPServer, opts ...StreamableHTTPOption) *S
 // frameworks (fasthttp, fiber, etc.), see Handle.
 func (s *StreamableHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.disableLocalhostProtection && rejectDNSRebinding(w, r, s.allowedHosts) {
+		return
+	}
+	if s.serverCardHandler != nil && matchProtectedResourceMetadataPath(r.URL.EscapedPath(), ServerCardPath(s.endpointPath)) {
+		s.serverCardHandler.ServeHTTP(w, r)
 		return
 	}
 	if s.corsConfig.enabled() {
@@ -628,6 +640,9 @@ func (s *StreamableHTTPServer) Start(addr string) error {
 		mux.Handle(s.endpointPath, s)
 		if s.protectedResourceMetadataHandler != nil && s.protectedResourceMetadataPath != s.endpointPath {
 			mux.Handle(s.protectedResourceMetadataPath, s.protectedResourceMetadataHandler)
+		}
+		if s.serverCardHandler != nil {
+			mux.Handle(ServerCardPath(s.endpointPath), s)
 		}
 		s.httpServer = &http.Server{
 			Addr:    addr,

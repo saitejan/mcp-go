@@ -38,6 +38,7 @@ func main() {
 	httpServer := server.NewStreamableHTTPServer(mcpServer)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", httpServer)
+	mux.Handle(server.ServerCardPath("/mcp"), server.NewServerCardHandler(serverCard("http://"+addr+"/mcp")))
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	log.Printf("MCP conformance server listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
@@ -272,3 +273,24 @@ var (
 	testImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
 	testAudio = "UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAAB9AAACABAAZGF0YQIAAAA="
 )
+
+// serverCard describes the fixture as an MCP Server Card (SEP-2127), hosted
+// at the reserved <endpoint>/server-card location. Its version matches the
+// serverInfo version above, so the card agrees with server/discover.
+func serverCard(endpointURL string) mcp.ServerCard {
+	card := mcp.ServerCard{
+		Name:        "io.github.mark3labs/mcp-go-conformance",
+		Version:     "1.0.0",
+		Description: "MCP conformance fixture server for mcp-go",
+		Remotes: []mcp.ServerCardRemote{{
+			Type:                      mcp.ServerCardRemoteStreamableHTTP,
+			URL:                       endpointURL,
+			SupportedProtocolVersions: []string{mcp.ProtocolVersion20260728, mcp.ProtocolVersion20251125},
+		}},
+	}
+	card.Schema = mcp.ServerCardSchemaURL
+	if err := card.Validate(); err != nil {
+		log.Fatalf("invalid server card: %v", err)
+	}
+	return card
+}
